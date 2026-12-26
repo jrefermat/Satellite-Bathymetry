@@ -5,7 +5,8 @@ A Google Earth Engine prototype that estimates shallow-water depth off Honolulu 
 > **Note:** calibration and validation currently use synthetic depth values, not measured soundings. The map shows the method, not true depths. Do not use it for navigation.
 
 ## Visual Preview
-![App Preview](assets/preview.gif)
+<!-- Add assets/preview.gif, then uncomment: ![App Preview](assets/preview.gif) -->
+_Preview coming soon. See the live app above._
 
 ## Problem & Objective
 Ship- and aircraft-based depth surveys are costly. This project explores how far free optical satellite imagery can go toward mapping shallow coastal depth, as an interactive end-to-end workflow: composite, calibrate, validate, inspect and export.
