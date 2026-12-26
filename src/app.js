@@ -20,6 +20,11 @@ var splitPanel = ui.SplitPanel({
 });
 ui.root.add(splitPanel);
 
+// Measured depths: upload a lidar GeoTIFF as an Earth Engine asset and paste its ID here.
+// Leave empty to use the synthetic placeholder points.
+var DEPTH_ASSET = '';
+var CAL_MAX_DEPTH = 15; // metres
+
 // Set initial study location (Oahu, Hawaii)
 var defaultAOI = ee.Geometry.Polygon([[
   [-157.87, 21.27], [-157.87, 21.31], 
@@ -96,22 +101,43 @@ function runBathymetry() {
   var cloudMax = cloudSlider.getValue();
   var maxDepthVal = depthSlider.getValue();
 
-  // 1. Generate Reference Points with Random Column for 80/20 Train/Test Split
-  var groundTruthPoints = ee.FeatureCollection.randomPoints(defaultAOI, 100)
-    .map(function(feat) {
-      var numericId = ee.Number.parse(feat.id());
-      return feat.set('depth_m', numericId.mod(maxDepthVal).add(1));
-    })
-    .randomColumn('random');
+  // 1. Reference points with a random column for the 80/20 train/test split
+  var samples;
+  if (DEPTH_ASSET) {
+    // Lidar elevation (m, positive up, local mean sea level) averaged to 10 m.
+    // Depth is positive down. Keeps 0.5 m to CAL_MAX_DEPTH.
+    var depthRef = ee.Image(DEPTH_ASSET).select(0)
+      .reduceResolution({reducer: ee.Reducer.mean(), maxPixels: 1024})
+      .reproject({crs: 'EPSG:32604', scale: 10})
+      .multiply(-1)
+      .rename('depth_m');
+    depthRef = depthRef.updateMask(depthRef.gte(0.5).and(depthRef.lte(CAL_MAX_DEPTH)));
+    samples = depthRef.sample({
+      region: defaultAOI, scale: 10, numPixels: 3000, seed: 42, geometries: true
+    });
+  } else {
+    // Placeholder only: these depths are synthetic
+    samples = ee.FeatureCollection.randomPoints(defaultAOI, 100)
+      .map(function(feat) {
+        var numericId = ee.Number.parse(feat.id());
+        return feat.set('depth_m', numericId.mod(maxDepthVal).add(1));
+      });
+  }
+  var groundTruthPoints = samples.randomColumn('random', 42);
 
   var trainPoints = groundTruthPoints.filter(ee.Filter.lt('random', 0.8));
   var testPoints = groundTruthPoints.filter(ee.Filter.gte('random', 0.8));
 
   // 2. Load & Composite Sentinel-2 Surface Reflectance
-  var baseImg = ee.ImageCollection('COPERNICUS/S2_SR')
+  var baseImg = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
     .filterBounds(defaultAOI)
-    .filterDate('2023-01-01', '2023-12-31')
+    .filterDate('2023-01-01', '2024-01-01')
     .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', cloudMax))
+    .map(function(img) {
+      var scl = img.select('SCL');
+      // Remove cloud shadow (3), cloud (8, 9) and cirrus (10) pixels
+      return img.updateMask(scl.neq(3).and(scl.neq(8)).and(scl.neq(9)).and(scl.neq(10)));
+    })
     .median()
     .clip(defaultAOI);
 
@@ -161,7 +187,7 @@ function runBathymetry() {
   rmse.evaluate(function(rmseVal) {
     statsContainer.add(ui.Panel({
       widgets: [
-        ui.Label('Model Validation Metrics (Test Split):', {fontWeight: 'bold', fontSize: '12px'}),
+        ui.Label(DEPTH_ASSET ? 'Validation vs. lidar (test split):' : 'SYNTHETIC depths, not a real accuracy:', {fontWeight: 'bold', fontSize: '12px'}),
         ui.Label('RMSE: ' + (rmseVal ? rmseVal.toFixed(2) : 'N/A') + ' meters', {color: '#D32F2F', fontWeight: 'bold'})
       ],
       style: {backgroundColor: '#F5F5F5', padding: '8px', margin: '5px 0px'}
